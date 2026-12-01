@@ -82,6 +82,15 @@ namespace RdpPanel
         internal DiscordHub Hub { get { if (hub == null) hub = new DiscordHub(this); return hub; } }
         internal DiscordBot BotRef { get { return bot; } }
         bool weeklyBusy;
+        DashboardGrid dash;
+        RemotePage pgRemote;
+        RemoteServer remote;
+        internal RemoteServer Remote { get { if (remote == null) remote = new RemoteServer(this); return remote; } }
+        StatsRow statsRow;
+        Button btnCustomize;
+        long ramMb;                      // memory of the panel itself (updated now and then)
+        bool wasHidden, trimPending;
+        DateTime hiddenSince = DateTime.Now;
         DateTime nextWeeklyTry = DateTime.MinValue;
         Panel sideRows, sideCard;
         Button btnCollapse;
@@ -162,6 +171,8 @@ namespace RdpPanel
         {
             Cfg = cfg;
             Text = "RDP Panel";
+            var appIcon = Branding.AppIcon;
+            if (appIcon != null) Icon = appIcon;
             Size = new Size(1500, 940);
             MinimumSize = new Size(1200, 720);
             BackColor = Theme.Bg;
@@ -174,6 +185,7 @@ namespace RdpPanel
             pgAlt = new AltPage(this);
             pgHealth = new HealthPage(this);
             pgDiscord = new DiscordPage(this);
+            pgRemote = new RemotePage(this);
             pgLog = new LogPage(this);
             pgPc = new PcPage(this);
             pgProf = new ProfilesPage(this);
@@ -188,7 +200,7 @@ namespace RdpPanel
 
             content.Dock = DockStyle.Fill;
             content.BackColor = Theme.Bg;
-            foreach (Control p in new Control[] { pgOverview, pgMon, pgLog, pgPc, pgProf, pgSet, pgHelp, pgCredits, pgAlt, pgHealth, pgDiscord })
+            foreach (Control p in new Control[] { pgOverview, pgMon, pgLog, pgPc, pgProf, pgSet, pgHelp, pgCredits, pgAlt, pgHealth, pgDiscord, pgRemote })
             {
                 p.Dock = DockStyle.Fill;
                 p.Visible = false;
@@ -207,7 +219,8 @@ namespace RdpPanel
 
             EnableRdpDrop();
             ResizeEnd += (s, e) => SaveWindowBounds();
-            notify.Icon = SystemIcons.Application;
+            FormClosed += (s, e) => { try { if (remote != null) remote.Stop(); } catch { } };
+            notify.Icon = Branding.TrayIcon ?? SystemIcons.Application;
             notify.Text = "RDP Panel";
             var trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("Open RDP Panel", null, (s, e) => ShowFromTray());
@@ -241,6 +254,21 @@ namespace RdpPanel
                 if (tick % 5 == 2) UpdateTrayIcon();
                 if (tick % 5 == 3) ApplySound();
                 Hub.Tick();
+                if (tick % 5 == 1) ramMb = MemoryTrim.WorkingSetMb;
+                if (tick % 3 == 1)
+                {
+                    HostStats.Sample();
+                    if (statsRow != null && statsRow.Visible) statsRow.Tick();
+                    if (dash != null) dash.Tick();
+                }
+                bool hiddenNow = WindowState == FormWindowState.Minimized || !Visible;
+                if (hiddenNow && !wasHidden) { wasHidden = true; hiddenSince = DateTime.Now; trimPending = true; }
+                else if (!hiddenNow) wasHidden = false;
+                if (Cfg.TrimWhenHidden && hiddenNow && ((trimPending && (DateTime.Now - hiddenSince).TotalSeconds > 4) || tick % 300 == 100))
+                {
+                    trimPending = false;
+                    MemoryTrim.Trim();
+                }
                 if (tick % 30 == 20) CheckWeeklyReport();
                 if (tick % 5 == 4) { UpdateHealthBadge(); UpdateChecklist(); }
                 if (tick % 20 == 7) CheckProfileSchedule();
@@ -430,16 +458,18 @@ namespace RdpPanel
             top.Height = 66;
             top.BackColor = Theme.Surface;
 
-            var brand = new Panel { Dock = DockStyle.Left, Width = 230, BackColor = Theme.Surface };
+            var brand = new Panel { Dock = DockStyle.Left, Width = 266, BackColor = Theme.Surface };
+            if (Branding.Logo != null)
+                brand.Controls.Add(new PictureBox { Image = Branding.Logo, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(40, 40), Location = new Point(14, 13), BackColor = Color.Transparent });
             lblTitle.Text = "RDP Panel v" + AppInfo.Version;
             lblTitle.Font = Theme.UI(14f, FontStyle.Bold);
             lblTitle.ForeColor = Theme.Fg;
             lblTitle.AutoSize = true;
-            lblTitle.Location = new Point(18, 8);
+            lblTitle.Location = new Point(Branding.Logo != null ? 62 : 18, 8);
             lblCount.Font = Theme.UI(9.5f);
             lblCount.ForeColor = Theme.FgMuted;
             lblCount.AutoSize = true;
-            lblCount.Location = new Point(19, 38);
+            lblCount.Location = new Point(Branding.Logo != null ? 63 : 19, 38);
             brand.Controls.Add(lblTitle);
             brand.Controls.Add(lblCount);
 
@@ -585,11 +615,11 @@ namespace RdpPanel
             sideRows = rows;
 
             // navigation
-            string[] names = { "⌂  Overview", "∿  Monitoring", "☰  Log", "▣  PC management", "★  Profiles", "⚙  Settings", "?  Help", "♥  Credits", "🐝  Alt accounts", "✚  Health", "💬  Discord" };
+            string[] names = { "⌂  Overview", "∿  Monitoring", "☰  Log", "▣  PC management", "★  Profiles", "⚙  Settings", "?  Help", "♥  Credits", "🐝  Alt accounts", "✚  Health", "💬  Discord", "🌐  Remote panels" };
             // the page numbers stay as they are; this is where each one is shown in the list (Alt accounts under PC management)
             // order on the screen: Overview, Monitoring, Health, Log, PC management, Alt accounts, Discord, Profiles, Settings, Help, Credits
             navNames = names;
-            int[] slot = { 0, 1, 3, 4, 7, 8, 9, 10, 5, 2, 6 };
+            int[] slot = { 0, 1, 3, 4, 8, 9, 10, 11, 5, 2, 6, 7 };
             var navPanel = new Panel { Dock = DockStyle.Top, Height = names.Length * 44 + 14, BackColor = Theme.Surface };
             for (int i = 0; i < names.Length; i++)
             {
@@ -597,7 +627,7 @@ namespace RdpPanel
                 var b = new Button
                 {
                     Text = names[i],
-                    Location = new Point(10, 8 + slot[i] * 42),
+                    Location = new Point(10, 8 + slot[i] * 41),
                     Size = new Size(194, 40),
                     FlatStyle = FlatStyle.Flat,
                     TextAlign = ContentAlignment.MiddleLeft,
@@ -641,12 +671,6 @@ namespace RdpPanel
             strip.BackColor = Theme.Bg;
             strip.Padding = new Padding(8, 0, 8, 8);
 
-            var tl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Theme.Bg };
-            tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-            tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
-            tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26));
-            tl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14));
-            tl.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             // performance
             cardPerf = new Card("Performance overview") { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 0) };
@@ -690,11 +714,21 @@ namespace RdpPanel
             tp.Controls.Add(ActionBtn("Search network", Theme.Raised, () => ScanNetwork()), 0, 4);
             cardPc.Body.Controls.Add(tp);
 
-            tl.Controls.Add(cardPerf, 0, 0);
-            tl.Controls.Add(cardSum, 1, 0);
-            tl.Controls.Add(cardLog, 2, 0);
-            tl.Controls.Add(cardPc, 3, 0);
-            strip.Controls.Add(tl);
+            // the blocks at the bottom: you choose which ones, in what order and how wide (button Customize)
+            dash = new DashboardGrid(this);
+            dash.Dock = DockStyle.Top;
+            dash.Register("system", "System overview", dash.BuildSystemWidget(), 4, true);
+            dash.Register("activity", "Recent activity", dash.BuildActivityWidget(), 4, true);
+            dash.Register("quick", "Quick actions", dash.BuildQuickWidget(), 4, true);
+            dash.Register("perf", "Performance overview", cardPerf, 4, false);
+            dash.Register("summary", "Daily summary", cardSum, 4, false);
+            dash.Register("log", "Log", cardLog, 4, false);
+            dash.Register("pc", "PC management", cardPc, 3, false);
+            dash.LayoutChanged += ResizeStrip;
+            strip.AutoScroll = true;
+            strip.Controls.Add(dash);
+            pgOverview.Resize += (s, e) => ResizeStrip();
+            dash.Relayout();
 
             pgOverview.Controls.Add(host);
             pgOverview.Controls.Add(strip);
@@ -733,8 +767,15 @@ namespace RdpPanel
             barFlow.Controls.Add(btnCompact);
             barFlow.Controls.Add(btnActivity);
             barFlow.Controls.Add(btnMulti);
+            btnCustomize = Theme.MakeButton("Customize");
+            btnCustomize.Margin = new Padding(0, 0, 10, 0);
+            btnCustomize.Click += (s, e) => ShowCustomizeMenu();
+            barFlow.Controls.Add(btnCustomize);
             bar.Controls.Add(barFlow);
             pgOverview.Controls.Add(bar);   // docks above the tiles
+            statsRow = new StatsRow(this);
+            statsRow.Visible = Cfg.DashStats;
+            pgOverview.Controls.Add(statsRow);   // above the toolbar
             BuildChecklist();
             pgOverview.Controls.Add(checkHost);   // added last: above the toolbar
         }
@@ -854,6 +895,7 @@ namespace RdpPanel
             pgAlt.Visible = idx == 8;
             pgHealth.Visible = idx == 9;
             pgDiscord.Visible = idx == 10;
+            pgRemote.Visible = idx == 11;
 
             for (int i = 0; i < nav.Count; i++)
             {
@@ -872,6 +914,7 @@ namespace RdpPanel
             else if (idx == 8) pgAlt.Rebuild();
             else if (idx == 9) pgHealth.Rebuild();
             else if (idx == 10) pgDiscord.LoadAll();
+            else if (idx == 11) pgRemote.RefreshList();
         }
 
         // ---------------------------------------------------------------- tiles
@@ -1534,6 +1577,13 @@ namespace RdpPanel
 
         internal void SetSound(bool on) { swSound.Checked = on; }
 
+        // the view settings (compact tiles) changed in Settings
+        internal void ApplyViewSettings()
+        {
+            UpdateCompactButton();
+            ArrangeTiles();
+        }
+
         internal void SetNotifications(bool on)
         {
             swAlerts.Checked = on;
@@ -1617,6 +1667,10 @@ namespace RdpPanel
                     copy.DiscordTargets = new List<DiscordTarget>();   // webhook links are secret
                     copy.CritWebhookEnc = "";
                     copy.ReportWebhookEnc = "";
+                    copy.RemoteCertEnc = "";
+                    copy.RemoteUsers = new List<RemoteUser>();
+                    copy.RemotePanels = new List<RemotePanelConn>();
+                    copy.RemoteServerOn = false;
                     foreach (var sc in copy.Sessions) { sc.PasswordEnc = ""; sc.AdminPassEnc = ""; sc.AltId = ""; sc.WebhookEnc = ""; }
                     System.IO.File.WriteAllText(sfd.FileName, ser.Serialize(copy), new System.Text.UTF8Encoding(true));
                     MessageBox.Show(this, "Saved: " + sfd.FileName + "\r\nPasswords, the webhook link and the bot token are not in this file.", "Export settings", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1646,7 +1700,7 @@ namespace RdpPanel
                     // simple settings (numbers, yes/no, text), not the secrets and not the lists
                     foreach (var f in typeof(AppConfig).GetFields(flags))
                     {
-                        if (f.Name.EndsWith("Enc") || f.Name == "ActiveProfile" || f.Name == "LastSeenVersion" || f.Name == "UpdateMsgSentFor" || f.Name == "SkippedVersion" || f.Name == "TutorialDone") continue;
+                        if (f.Name.EndsWith("Enc") || f.Name == "ActiveProfile" || f.Name == "LastSeenVersion" || f.Name == "UpdateMsgSentFor" || f.Name == "SkippedVersion" || f.Name == "TutorialDone" || f.Name == "RemoteServerOn" || f.Name == "RemotePort") continue;
                         if (!(f.FieldType.IsPrimitive || f.FieldType == typeof(string))) continue;
                         f.SetValue(Cfg, f.GetValue(imp));
                     }
@@ -1796,6 +1850,7 @@ namespace RdpPanel
                 favFlow.Controls.Add(b);
             }
             favBar.Visible = favFlow.Controls.Count > 0;
+            if (dash != null) dash.RefreshQuick();
         }
 
         // the bell in the bar at the bottom: the number of new notifications
@@ -1898,6 +1953,59 @@ namespace RdpPanel
             f.Show(this);
         }
 
+        // ---------------------------------------------------------------- 2.0.0: the dashboard
+
+        void ResizeStrip()
+        {
+            if (dash == null || strip == null) return;
+            bool show = Cfg.DashWidgets && dash.PreferredHeight > 0;
+            strip.Visible = show;
+            if (!show) return;
+            int maxH = Math.Max(200, pgOverview.Height * 48 / 100);
+            int h = Math.Min(dash.PreferredHeight + 16, maxH);
+            if (strip.Height != h) strip.Height = h;
+        }
+
+        internal void RunFav(string id)
+        {
+            var a = FavAction(id);
+            if (a != null) a();
+        }
+
+        // the button Customize: which blocks, how they look
+        internal void ShowCustomizeMenu()
+        {
+            if (dash == null) return;
+            ShowPage(0);
+            var m = Theme.MakeMenu();
+            m.Items.Add(dash.EditMode ? "Stop editing the blocks" : "Edit the blocks (move, resize, remove)", null, (s, e) =>
+            {
+                if (!dash.EditMode && !Cfg.DashWidgets) { Cfg.DashWidgets = true; Cfg.Save(); ResizeStrip(); }
+                dash.EditMode = !dash.EditMode;
+            });
+            var add = new ToolStripMenuItem("Add a block");
+            dash.FillAddMenu(add.DropDownItems);
+            m.Items.Add(add);
+            m.Items.Add(new ToolStripSeparator());
+            var stats = new ToolStripMenuItem("Greeting and number cards at the top") { Checked = Cfg.DashStats };
+            stats.Click += (s, e) => { Cfg.DashStats = !Cfg.DashStats; statsRow.Visible = Cfg.DashStats; Cfg.Save(); };
+            m.Items.Add(stats);
+            var row = new ToolStripMenuItem("The blocks at the bottom") { Checked = Cfg.DashWidgets };
+            row.Click += (s, e) => { Cfg.DashWidgets = !Cfg.DashWidgets; Cfg.Save(); ResizeStrip(); };
+            m.Items.Add(row);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Reset the layout", null, (s, e) =>
+            {
+                Cfg.DashStats = true;
+                Cfg.DashWidgets = true;
+                statsRow.Visible = true;
+                dash.EditMode = false;
+                dash.ResetLayout();
+                ResizeStrip();
+            });
+            m.Show(btnCustomize, new Point(0, btnCustomize.Height));
+        }
+
         // ---------------------------------------------------------------- 1.8.0: commands to sessions
 
         internal void ShowSendCommand(SessionTile t)
@@ -1951,9 +2059,21 @@ namespace RdpPanel
                 using (var g = Graphics.FromImage(bmp))
                 {
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                     g.Clear(Color.Transparent);
-                    using (var br = new SolidBrush(c)) g.FillEllipse(br, 3, 3, 26, 26);
-                    using (var pen = new Pen(Color.FromArgb(190, 0, 0, 0), 2f)) g.DrawEllipse(pen, 3, 3, 26, 26);
+                    var logo = Branding.Logo;
+                    if (logo != null)
+                    {
+                        // the logo with a colored dot in the corner: green, yellow or red
+                        g.DrawImage(logo, 0, 0, 32, 32);
+                        using (var br = new SolidBrush(c)) g.FillEllipse(br, 15, 15, 16, 16);
+                        using (var pen = new Pen(Color.FromArgb(220, 20, 20, 30), 2f)) g.DrawEllipse(pen, 15, 15, 16, 16);
+                    }
+                    else
+                    {
+                        using (var br = new SolidBrush(c)) g.FillEllipse(br, 3, 3, 26, 26);
+                        using (var pen = new Pen(Color.FromArgb(190, 0, 0, 0), 2f)) g.DrawEllipse(pen, 3, 3, 26, 26);
+                    }
                 }
                 return System.Drawing.Icon.FromHandle(bmp.GetHicon());   // the 3 icons stay alive as long as the panel runs
             }
@@ -1968,7 +2088,7 @@ namespace RdpPanel
                 int st = list.Count == 0 ? -1 : list.All(t => t.Online) ? 0 : list.Any(t => t.Online) ? 1 : 2;
                 if (st == trayState) return;
                 trayState = st;
-                if (st < 0) { notify.Icon = SystemIcons.Application; return; }
+                if (st < 0) { notify.Icon = Branding.TrayIcon ?? SystemIcons.Application; return; }
                 if (trayIcons == null) trayIcons = new[] { MakeDot(Theme.Good), MakeDot(Theme.Warn), MakeDot(Theme.Bad) };
                 notify.Icon = trayIcons[st];
             }
@@ -2245,7 +2365,8 @@ namespace RdpPanel
         void UpdateFooter()
         {
             int on = Tiles.Count(t => t.Online && !hidden.Contains(t));
-            lblFootL.Text = "RDP Panel v" + AppInfo.Version + "   |   " + on + " sessions active   |   Total connected time today: " + UI.Dur(totalToday);
+            lblFootL.Text = "RDP Panel v" + AppInfo.Version + "   |   " + on + " sessions active   |   Total connected time today: " + UI.Dur(totalToday)
+                + (Cfg.ShowRamInFooter && ramMb > 0 ? "   |   panel RAM: " + ramMb + " MB" : "");
             if (lblWarn.Text.Length > 0 && (DateTime.Now - warnAt).TotalMinutes > 10) lblWarn.Text = "";
             if (swSound.Checked != Cfg.AlertSound)   // changed in Settings
             {
@@ -2374,7 +2495,7 @@ namespace RdpPanel
                 l.Add(new Tuple<string, Action>("Session: " + t.Config.Name + "   (" + t.Config.Host + ")", () => OpenTile(tile)));
                 l.Add(new Tuple<string, Action>("History (14 days): " + t.Config.Name, () => new SessionHistoryForm(this, tile.Config.Name).Show(this)));
             }
-            string[] pages = { "Overview", "Monitoring", "Log", "PC management", "Profiles", "Settings", "Help", "Credits", "Alt accounts", "Health", "Discord" };
+            string[] pages = { "Overview", "Monitoring", "Log", "PC management", "Profiles", "Settings", "Help", "Credits", "Alt accounts", "Health", "Discord", "Remote panels" };
             for (int i = 0; i < pages.Length; i++)
             {
                 int idx = i;
@@ -2387,6 +2508,7 @@ namespace RdpPanel
             }
             l.Add(new Tuple<string, Action>("Action: " + (Cfg.CompactView ? "Normal view (not compact)" : "Compact view"), () => { Cfg.CompactView = !Cfg.CompactView; Cfg.Save(); UpdateCompactButton(); ArrangeTiles(); }));
             l.Add(new Tuple<string, Action>("Action: Open the activity window", ShowActivity));
+            l.Add(new Tuple<string, Action>("Action: Customize the dashboard", ShowCustomizeMenu));
             l.Add(new Tuple<string, Action>("Action: Start the tour of the panel", StartTour));
             l.Add(new Tuple<string, Action>("Action: Send a command to sessions…", () => ShowSendCommand(SelectedTile)));
             foreach (var c0 in Cfg.Commands.ToList())
@@ -2470,6 +2592,7 @@ namespace RdpPanel
         {
             var today = DateTime.Today;
             var allEvents = LogService.ReadAll();
+            if (dash != null) dash.SetActivity(allEvents.ToList());
             var te = allEvents.Where(e => e.Time.Date == today).ToList();
             var yesterdayEvents = allEvents.Where(e => e.Time.Date == today.AddDays(-1)).ToList();
             cardSum.Title.Text = "Daily summary (" + today.ToString("dd-MM-yyyy") + ")";
@@ -2710,6 +2833,7 @@ namespace RdpPanel
             if (!freshInstall && Cfg.UpdateMsgSentFor != AppInfo.Version && ReleaseNotes.IsNewer(AppInfo.Version, Cfg.LastSeenVersion))
                 updatedFromVersion = Cfg.LastSeenVersion ?? "";
             ShowWhatsNewIfUpdated(freshInstall);
+            if (Cfg.RemoteServerOn && !Remote.Start()) ShowBalloon("Remote panels", "The server could not start: " + Remote.LastError);
             // after Windows starts, give the network a moment
             if (autoStartLaunch) await Task.Delay(8000);
             // connect staggered, otherwise you get a CPU spike at startup

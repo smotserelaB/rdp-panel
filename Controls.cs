@@ -221,7 +221,9 @@ namespace RdpPanel
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Surface);
+            if (Parent != null && Parent.BackColor.A > 0) g.Clear(Parent.BackColor);
+            else if (Parent != null) ButtonRenderer.DrawParentBackground(g, ClientRectangle, this);
+            else g.Clear(Theme.Surface);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new Rectangle(0, 2, Width - 1, Height - 5);
             using (var path = Gfx.Rounded(r, r.Height / 2))

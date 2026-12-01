@@ -168,6 +168,30 @@ namespace RdpPanel
 
         // overview
         public int SortMode;             // 0 = my order, 1 = name, 2 = problems first, 3 = CPU high to low, 4 = FPS low to high
+        // ---- 2.1.0: remote panels (a server in this panel and connections to other panels) ----
+        public bool RemoteServerOn;                 // others may connect to this panel (off until you switch it on)
+        public int RemotePort = 5588;
+        public string RemoteCertEnc = "";           // the certificate of this panel (encrypted with Windows)
+        public List<RemoteRole> RemoteRoles = new List<RemoteRole>();
+        public List<RemoteUser> RemoteUsers = new List<RemoteUser>();
+        public List<RemotePanelConn> RemotePanels = new List<RemotePanelConn>();
+
+        public void EnsureRemoteRoles()
+        {
+            if (RemoteRoles.Count > 0) return;
+            RemoteRoles.Add(new RemoteRole { Name = "Admin", Perms = Perm.All });
+            RemoteRoles.Add(new RemoteRole { Name = "Operator", Perms = Perm.View | Perm.Screens | Perm.Control | Perm.Connect | Perm.Power | Perm.RunSaved | Perm.Log });
+            RemoteRoles.Add(new RemoteRole { Name = "Viewer", Perms = Perm.View | Perm.Screens | Perm.Log });
+        }
+
+        public List<DashState> Dash = new List<DashState>();   // the blocks of the dashboard: which, in what order, how wide
+        public bool DashStats = true;      // greeting and number cards at the top of the overview
+        public bool DashWidgets = true;    // the blocks at the bottom of the overview
+        public string UserName = "";        // for the greeting
+        public string AccentName = "blue";  // blue, violet, green, orange, pink, teal
+        public bool SettingsAdvanced;     // the Settings page also shows the advanced settings
+        public bool TrimWhenHidden = true; // free memory when the window is hidden or minimised
+        public bool ShowRamInFooter = true; // 'panel RAM' in the bar at the bottom
         public bool SidebarCollapsed;    // the list of pages on the left shows only icons
         public string FavActions = "connectall,pause,sound,health";   // the quick buttons at the bottom
         public bool TourDone;            // the tour of the screen was shown

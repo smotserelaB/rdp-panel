@@ -234,6 +234,93 @@ namespace RdpPanel
             }
         }
 
+        // ---------- input from another panel (remote control): mouse and keys ----------
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+        static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder sb, int max);
+        delegate bool EnumChildProc(IntPtr h, IntPtr l);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool EnumChildWindows(IntPtr parent, EnumChildProc cb, IntPtr l);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct RcInput { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool GetClientRect(IntPtr hWnd, out RcInput r);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct PtInput { public int X, Y; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool ClientToScreen(IntPtr hWnd, ref PtInput p);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern uint MapVirtualKey(uint code, uint mapType);
+
+        int mouseButtonsDown;   // MK_LBUTTON 1, MK_RBUTTON 2, MK_MBUTTON 0x10
+
+        // the window of the RDP control that takes the input
+        IntPtr InputWindow()
+        {
+            if (rdp == null) return IntPtr.Zero;
+            IntPtr found = IntPtr.Zero;
+            try
+            {
+                EnumChildWindows(rdp.Handle, (h, l) =>
+                {
+                    var sb = new System.Text.StringBuilder(64);
+                    GetClassName(h, sb, 64);
+                    if (sb.ToString() == "IHWindowClass") { found = h; return false; }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return found != IntPtr.Zero ? found : rdp.Handle;
+        }
+
+        // kind: 0 move, 1 button down, 2 button up, 3 wheel; button: 0 left, 1 right, 2 middle; nx, ny: 0..1 over the picture
+        public bool InjectMouse(int kind, int button, double nx, double ny, int delta)
+        {
+            if (rdp == null || !IsConnected) return false;
+            try
+            {
+                IntPtr h = InputWindow();
+                RcInput rc;
+                if (h == IntPtr.Zero || !GetClientRect(h, out rc)) return false;
+                int x = (int)Math.Max(0, Math.Min(rc.Right - 1, nx * rc.Right));
+                int y = (int)Math.Max(0, Math.Min(rc.Bottom - 1, ny * rc.Bottom));
+                IntPtr lp = (IntPtr)((y << 16) | (x & 0xFFFF));
+                int flag = button == 1 ? 2 : button == 2 ? 0x10 : 1;
+                uint msg;
+                if (kind == 1) { mouseButtonsDown |= flag; msg = button == 1 ? 0x204u : button == 2 ? 0x207u : 0x201u; }
+                else if (kind == 2) { mouseButtonsDown &= ~flag; msg = button == 1 ? 0x205u : button == 2 ? 0x208u : 0x202u; }
+                else if (kind == 3)
+                {
+                    var pt = new PtInput { X = x, Y = y };
+                    ClientToScreen(h, ref pt);
+                    IntPtr slp = (IntPtr)((pt.Y << 16) | (pt.X & 0xFFFF));
+                    return PostMessage(h, 0x20A, (IntPtr)(((delta & 0xFFFF) << 16) | mouseButtonsDown), slp);
+                }
+                else msg = 0x200;
+                return PostMessage(h, msg, (IntPtr)mouseButtonsDown, lp);
+            }
+            catch { return false; }
+        }
+
+        // a key from another panel: first through the RDP control, otherwise as a window message
+        public string InjectKey(int scan, bool extended, bool up)
+        {
+            if (rdp == null || !IsConnected) return "the session is not connected";
+            string err = KeyEvent(scan | (extended ? 0x100 : 0), up);
+            if (err == null) return null;
+            try
+            {
+                IntPtr h = InputWindow();
+                uint vk = MapVirtualKey((uint)scan, 3);
+                long lp = 1 | ((long)scan << 16) | (extended ? 1L << 24 : 0) | (up ? (1L << 30) | (1L << 31) : 0);
+                PostMessage(h, up ? 0x101u : 0x100u, (IntPtr)vk, (IntPtr)lp);
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
+
         // ---------- type into the session (key events through the RDP control) ----------
 
         static readonly Dictionary<char, int> Scan = BuildScan();

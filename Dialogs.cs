@@ -12,6 +12,8 @@ namespace RdpPanel
         public static void Init(Form f, string title, int w, int h)
         {
             f.Text = title;
+            var appIcon = Branding.AppIcon;
+            if (appIcon != null) f.Icon = appIcon;
             f.FormBorderStyle = FormBorderStyle.FixedDialog;
             f.StartPosition = FormStartPosition.CenterParent;
             f.MaximizeBox = false;

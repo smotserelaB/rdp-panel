@@ -28,6 +28,7 @@ namespace RdpPanel
             Application.SetCompatibleTextRenderingDefault(false);
             var cfg = AppConfig.Load();
             Theme.Apply(cfg.LightTheme);
+            Theme.SetAccent(cfg.AccentName);
             bool auto = Array.IndexOf(args, "--autostart") >= 0;
             Application.Run(new MainForm(cfg, auto));
         }

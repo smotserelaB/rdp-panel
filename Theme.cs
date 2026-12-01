@@ -22,6 +22,25 @@ namespace RdpPanel
         public static Color Warn = Color.FromArgb(245, 166, 35);
         public static Color Bad = Color.FromArgb(229, 72, 77);
 
+        public static readonly string[] AccentNames = { "blue", "violet", "green", "orange", "pink", "teal" };
+
+        // the color of buttons and highlights
+        public static void SetAccent(string name)
+        {
+            Color c;
+            switch ((name ?? "").ToLowerInvariant())
+            {
+                case "violet": c = Color.FromArgb(139, 92, 246); break;
+                case "green": c = Color.FromArgb(34, 160, 94); break;
+                case "orange": c = Color.FromArgb(240, 120, 30); break;
+                case "pink": c = Color.FromArgb(226, 70, 150); break;
+                case "teal": c = Color.FromArgb(20, 160, 170); break;
+                default: c = Color.FromArgb(79, 140, 255); break;
+            }
+            Accent = c;
+            AccentHover = Gfx.Blend(c, Color.White, 0.25f);
+        }
+
         public static void Apply(bool light)
         {
             IsLight = light;

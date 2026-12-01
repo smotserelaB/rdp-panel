@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" width="120" alt="RDP Panel logo"></p>
+
 # RDP Panel
 
 One window for all your RDP sessions: sidebar, tiles with live screen and status, dashboard at the bottom, and an optional Discord bot to control everything from your phone.
@@ -38,6 +40,9 @@ The program is not digitally signed, so Windows SmartScreen or a virus scanner m
 - Overview grid (adjustable columns), group per PC, search, drag to rearrange.
 - Per tile: live screen, status, time, CPU/RAM with a small chart, ping, own color and label.
 - Notifications for drops, unreachable PCs and high CPU/RAM (Windows notification, sound, optional Discord).
+- **Remote panels**: log in to another RDP Panel (TLS, users, custom roles) and control its sessions with mouse and keyboard; your own panel can be controlled in the same way (off by default).
+- **Dashboard** with number cards and blocks you choose, move and resize yourself (button Customize); accent colors.
+- Cleaner **Settings** (categories, search, simple/advanced, saved at once) and **Eco mode** with less memory use.
 - **Send command** to sessions (run on the PC, visible in the session, or type), saved commands, `/run` in Discord (off by default).
 - **Discord** page: kinds of messages, second webhook with mention, reminder, bundling, weekly report, own texts, tests; own webhook/channel per session.
 - Rounded look, collapsible page list, quick buttons, notification bell, .rdp drop, tour, number fields without arrows.
