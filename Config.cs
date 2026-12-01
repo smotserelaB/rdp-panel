@@ -23,6 +23,17 @@ namespace RdpPanel
         }
     }
 
+    // a command you saved: it can be run on a session again with one click
+    public class SavedCommand
+    {
+        public string Id = "";
+        public string Name = "";
+        public string Text = "";
+        public int Mode;            // 0 = run on the PC (background), 1 = run on the PC, visible in the session, 2 = type into the session
+        public bool Discord;        // may be started from Discord with /run (only mode 0 and 1)
+        public bool PressEnter = true;   // mode 2: press Enter after typing
+    }
+
     public class DiscordTarget
     {
         public string Name = "";
@@ -167,6 +178,8 @@ namespace RdpPanel
 
         // saved webhooks you can choose from (for example for the alt accounts); the links are encrypted
         public List<DiscordTarget> DiscordTargets = new List<DiscordTarget>();
+        public List<SavedCommand> Commands = new List<SavedCommand>();
+        public bool AllowDiscordCommands;    // /run in Discord (off unless you switch it on)
 
         // ---- 1.7.0: what goes to Discord and where ----
         public bool DcProblem = true;        // 'PC does not respond', 'stopped reconnecting'

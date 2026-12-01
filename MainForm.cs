@@ -882,6 +882,7 @@ namespace RdpPanel
             t.FocusRequested += tl => SetFocus(focused == tl ? null : tl);
             t.EditRequested += EditSession;
             t.DuplicateRequested += DuplicateSession;
+            t.SendCommandRequested += ShowSendCommand;
             t.Selected += SelectTile;
             t.Changed += tl => Cfg.Save();
             t.AlertRaised += OnAlert;
@@ -1737,7 +1738,8 @@ namespace RdpPanel
             new[] { "activity", "Activity" },
             new[] { "search", "Search (Ctrl+K)" },
             new[] { "add", "Add session" },
-            new[] { "alts", "Alt accounts" }
+            new[] { "alts", "Alt accounts" },
+            new[] { "sendcmd", "Send command" }
         };
 
         Action FavAction(string id)
@@ -1761,6 +1763,7 @@ namespace RdpPanel
                 case "search": return ShowQuickSearch;
                 case "add": return AddSession;
                 case "alts": return () => ShowPage(8);
+                case "sendcmd": return () => ShowSendCommand(SelectedTile);
             }
             return null;
         }
@@ -1893,6 +1896,50 @@ namespace RdpPanel
             var f = new TourForm(this, steps);
             f.FormClosed += (s, e) => { Cfg.TourDone = true; Cfg.Save(); };
             f.Show(this);
+        }
+
+        // ---------------------------------------------------------------- 1.8.0: commands to sessions
+
+        internal void ShowSendCommand(SessionTile t)
+        {
+            using (var d = new SendCommandDialog(this, t)) d.ShowDialog(this);
+        }
+
+        // runs a saved command on a session; returns what happened ("started ..." or the error)
+        internal async Task<string> RunSavedCommand(SessionTile t, SavedCommand c)
+        {
+            string name = t.Config.Name;
+            string line;
+            bool ok;
+            if (c.Mode == 2)
+            {
+                string err = await t.TypeText(c.Text, c.PressEnter);
+                ok = err == null;
+                line = ok ? "typed" : err;
+            }
+            else
+            {
+                var r = await RemoteCommand.RunOnSession(t.Config, c.Text, c.Mode == 1);
+                ok = r.Error == null;
+                line = ok ? "started" + (r.Pid > 0 ? " (process " + r.Pid + ")" : "") : r.Error;
+            }
+            LogService.Write(name, "Command", "saved command '" + c.Name + "': " + line, 0);
+            Notices.Add(name, "Command '" + c.Name + "': " + line, ok ? 0 : 1);
+            return line;
+        }
+
+        async void RunSavedOnSelected(SavedCommand c)
+        {
+            var t = SelectedTile;
+            if (t == null)
+            {
+                MessageBox.Show(this, "Click on a session first, then choose the command again.", "Send a command", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(this, "Run '" + c.Name + "' on " + t.Config.Name + "?\r\n\r\n" + (c.Text.Length > 300 ? c.Text.Substring(0, 300) + "…" : c.Text), "Send a command",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string res = await RunSavedCommand(t, c);
+            ShowBalloon("Command: " + c.Name, t.Config.Name + ": " + res);
         }
 
         // ---------------------------------------------------------------- tray icon with the status color
@@ -2341,6 +2388,12 @@ namespace RdpPanel
             l.Add(new Tuple<string, Action>("Action: " + (Cfg.CompactView ? "Normal view (not compact)" : "Compact view"), () => { Cfg.CompactView = !Cfg.CompactView; Cfg.Save(); UpdateCompactButton(); ArrangeTiles(); }));
             l.Add(new Tuple<string, Action>("Action: Open the activity window", ShowActivity));
             l.Add(new Tuple<string, Action>("Action: Start the tour of the panel", StartTour));
+            l.Add(new Tuple<string, Action>("Action: Send a command to sessions…", () => ShowSendCommand(SelectedTile)));
+            foreach (var c0 in Cfg.Commands.ToList())
+            {
+                var cmd = c0;
+                l.Add(new Tuple<string, Action>("Command: " + cmd.Name + (SelectedTile != null ? "   → " + SelectedTile.Config.Name : "   (select a session first)"), () => RunSavedOnSelected(cmd)));
+            }
             l.Add(new Tuple<string, Action>("Action: " + (Cfg.AlertSound ? "Turn sound off" : "Turn sound on"), () => { swSound.Checked = !swSound.Checked; }));
             l.Add(new Tuple<string, Action>("Action: " + (Cfg.DiscordPaused ? "Resume Discord messages" : "Pause all Discord messages"), () => { Cfg.DiscordPaused = !Cfg.DiscordPaused; Cfg.Save(); }));
             l.Add(new Tuple<string, Action>("Action: Show all sessions (clear the filter)", () => { cmbFilter.SelectedIndex = 0; txtSearch.Text = ""; }));

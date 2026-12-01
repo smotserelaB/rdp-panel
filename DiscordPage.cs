@@ -40,6 +40,7 @@ namespace RdpPanel
         readonly TextBox txtTplBundle = new TextBox { Multiline = true };
         readonly Label lblPreview = new Label();
 
+        readonly CheckBox chkAllowRun = new CheckBox { Text = "Allow /run: start a saved command on a session from Discord", AutoSize = true };
         readonly CheckBox chkTestCrit = new CheckBox { Text = "Send the test to the second (critical) webhook", AutoSize = true };
         readonly Label lblTest = new Label();
 
@@ -159,6 +160,12 @@ namespace RdpPanel
             scroll.Controls.Add(lblPreview);
             y += 160;
 
+            // ---- commands from Discord
+            head("Commands from Discord (/run)");
+            note("The bot command /run starts one of your saved commands on a session (you save them in the window 'Send command…', and tick that Discord may use them). It only works when you switch it on here and fill in 'Allowed users' in Settings. You always see a preview with a button first. Free text can only be sent from the panel itself.", 52);
+            chk(chkAllowRun);
+            y += 12;
+
             // ---- tests
             head("Test");
             note("Sends a test message made with the texts above (pressing a test button also saves the page).", 22);
@@ -196,6 +203,7 @@ namespace RdpPanel
         {
             var c = main.Cfg;
             chkDrop.Checked = c.DiscordOnDrop;
+            chkAllowRun.Checked = c.AllowDiscordCommands;
             chkProblem.Checked = c.DcProblem;
             chkLoad.Checked = c.DcLoad;
             chkFrozen.Checked = c.DcFrozen;
@@ -229,6 +237,7 @@ namespace RdpPanel
         {
             var c = main.Cfg;
             c.DiscordOnDrop = chkDrop.Checked;
+            c.AllowDiscordCommands = chkAllowRun.Checked;
             c.DcProblem = chkProblem.Checked;
             c.DcLoad = chkLoad.Checked;
             c.DcFrozen = chkFrozen.Checked;

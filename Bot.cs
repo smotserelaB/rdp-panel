@@ -257,6 +257,7 @@ namespace RdpPanel
                 Cmd("restart-pc", "Restart the PC of a session (with preview)", Opt("session", "Name or number, for example 2", 3, true, true)),
                 Cmd("shutdown-pc", "Shut down the PC of a session (with preview)", Opt("session", "Name or number, for example 2", 3, true, true)),
                 Cmd("wol", "Turn a PC on with Wake-on-LAN", Opt("session", "Name or number, for example 2", 3, true, true)),
+                Cmd("run", "Run a saved command on a session (with preview)", Opt("command", "Name of the saved command", 3, true, true), Opt("session", "Name or number, for example 2", 3, true, true)),
                 Cmd("profile", "Switch profile (with preview)", Opt("name", "Profile name, for example Night (or 'all sessions')", 3, true, true)),
                 Cmd("link", "Change the Roblox link of a session", Opt("session", "Name or number, for example 1", 3, true, true), Opt("url", "Full new link, for example a private server link", 3, true, false)),
                 Cmd("large", "Show one session large on the PC (empty = back to overview)", Opt("session", "Name or number, for example 1", 3, false, true)),
@@ -313,7 +314,7 @@ namespace RdpPanel
             string channel = S(G(i, "channel_id"));
             try
             {
-                if (type == 4) { await Autocomplete(id, token, data); return; }
+                if (type == 4) { await Autocomplete(id, token, data, WhoId(i)); return; }
                 if (!ChannelAllowed(channel))
                 {
                     await Callback(id, token, O("type", 4, "data", O("content", "This command cannot be used here.", "flags", 64)));
@@ -347,7 +348,7 @@ namespace RdpPanel
             return d;
         }
 
-        async Task Autocomplete(string id, string token, Dictionary<string, object> data)
+        async Task Autocomplete(string id, string token, Dictionary<string, object> data, string userId)
         {
             string cmd = S(G(data, "name")), focused = "", value = "";
             foreach (var o in Arr(G(data, "options")))
@@ -363,7 +364,8 @@ namespace RdpPanel
             List<string> names;
             if (focused == "command")
             {
-                names = BotHelp.All.Select(x => x.Name).ToList();
+                if (cmd == "run") names = (RunBlocked() == null && UserAllowed(userId)) ? Ui(() => cfg.Commands.Where(x => x.Discord && x.Mode != 2).Select(x => x.Name).ToList()) : new List<string>();
+                else names = BotHelp.All.Select(x => x.Name).ToList();
             }
             else if (focused == "name")
             {
@@ -390,6 +392,7 @@ namespace RdpPanel
                 case "profile":
                 case "restart-pc":
                 case "shutdown-pc":
+                case "run":
                 case "ping":
                     return true;
                 case "connect":
@@ -500,6 +503,22 @@ namespace RdpPanel
                         if (t == null) { await Edit(token, "Choose one session (name or number).", null, null); break; }
                         bool reboot = name == "restart-pc";
                         await Edit(token, PowerPreview(infos, t, reboot), null, ConfirmComponents(reboot, t.Name));
+                        break;
+                    }
+
+                case "run":
+                    {
+                        string runName = opts.ContainsKey("command") ? opts["command"] : "";
+                        string runBlock = RunBlocked();
+                        if (runBlock != null) { await Edit(token, runBlock, null, null); break; }
+                        var runPre = Ui(() => cfg.Commands.FirstOrDefault(x => x.Discord && x.Mode != 2 && x.Name.Equals(runName, StringComparison.OrdinalIgnoreCase)));
+                        var runTile = Single(infos, arg);
+                        if (runPre == null) { await Edit(token, "Saved command not found, or not allowed from Discord: " + runName, null, null); break; }
+                        if (runTile == null) { await Edit(token, "Choose one session (name or number).", null, null); break; }
+                        string runAdm = string.IsNullOrWhiteSpace(runTile.Tile.Config.AdminUser) ? "⚠ no admin account is set for this session, it will fail" : "admin account";
+                        await Edit(token, "👁 **Preview – /run** (nothing executed yet)\nCommand: **" + runPre.Name + "**\nPC of session: **" + runTile.Name + "**\nHow: "
+                            + (runPre.Mode == 1 ? "visible in the session" : "in the background") + " (" + runAdm + ")\n```\n" + Cut(runPre.Text, 400) + "\n```",
+                            null, DoComponents("run", runPre.Id + "|" + runTile.Name));
                         break;
                     }
 
@@ -666,6 +685,23 @@ namespace RdpPanel
                         string act = p[0], what = p.Length > 1 ? p[1] : "";
                         if (act == "profile")
                             await Edit(token, Ui(() => main.BotProfile(what)), null, null);
+                        else if (act == "run")
+                        {
+                            string runBlock = RunBlocked();
+                            if (runBlock != null) { await Edit(token, runBlock, null, null); }
+                            else
+                            {
+                                string[] runParts = what.Split('|');
+                                var runPre = runParts.Length == 2 ? cfg.Commands.FirstOrDefault(x => x.Id == runParts[0] && x.Discord && x.Mode != 2) : null;
+                                var runTile = runParts.Length == 2 ? Resolve(infos, runParts[1]).FirstOrDefault() : null;
+                                if (runPre == null || runTile == null) await Edit(token, "Command or session not found.", null, null);
+                                else
+                                {
+                                    string runRes = await main.RunSavedCommand(runTile.Tile, runPre);
+                                    await Edit(token, (runRes.StartsWith("started") ? "✅ " : "⚠ ") + "**" + runPre.Name + "** on **" + runTile.Name + "**: " + runRes, null, null);
+                                }
+                            }
+                        }
                         else
                         {
                             var dl = Resolve(infos, what);
@@ -809,6 +845,14 @@ namespace RdpPanel
             {
                 O("type", 1, "components", new List<object> { Btn("◀ " + he.Group, "help:" + he.Group, 1), Btn("All commands", "help:", 2) })
             };
+        }
+
+        // /run only works when you switched it on and filled in the allowed users
+        string RunBlocked()
+        {
+            if (!cfg.AllowDiscordCommands) return "Starting saved commands from Discord is switched off. Switch it on in the panel (page Discord, Commands).";
+            if (string.IsNullOrWhiteSpace(cfg.BotAllowedUsers)) return "For /run you first have to fill in 'Allowed users' in Settings, so only you can use it.";
+            return null;
         }
 
         static List<object> DoComponents(string action, string arg)

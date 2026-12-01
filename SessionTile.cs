@@ -28,6 +28,7 @@ namespace RdpPanel
         public event Action<SessionTile, string> Dropped;   // unexpected drop (with the reason)
         public event Action<SessionTile, SessionTile> ReorderRequested;
         public event Action<SessionTile> DuplicateRequested;
+        public event Action<SessionTile> SendCommandRequested;
         public event Action<SessionTile> LayoutChanged;   // pinned or unpinned: the overview has to be arranged again
 
         // ---- header ----
@@ -233,6 +234,77 @@ namespace RdpPanel
             }
         }
 
+        // ---------- type into the session (key events through the RDP control) ----------
+
+        static readonly Dictionary<char, int> Scan = BuildScan();
+        const string ShiftedSymbols = "!@#$%^&*()_+{}|:\"~<>?";
+        const string BaseOfShifted = "1234567890-=[]\\;'`,./";
+
+        static Dictionary<char, int> BuildScan()
+        {
+            var d = new Dictionary<char, int>();
+            string letters = "qwertyuiop";
+            for (int i = 0; i < letters.Length; i++) d[letters[i]] = 0x10 + i;
+            string row2 = "asdfghjkl";
+            for (int i = 0; i < row2.Length; i++) d[row2[i]] = 0x1E + i;
+            string row3 = "zxcvbnm";
+            for (int i = 0; i < row3.Length; i++) d[row3[i]] = 0x2C + i;
+            for (int i = 1; i <= 9; i++) d[(char)('0' + i)] = 0x01 + i;
+            d['0'] = 0x0B;
+            d[' '] = 0x39; d['-'] = 0x0C; d['='] = 0x0D; d['['] = 0x1A; d[']'] = 0x1B; d['\\'] = 0x2B;
+            d[';'] = 0x27; d['\''] = 0x28; d['`'] = 0x29; d[','] = 0x33; d['.'] = 0x34; d['/'] = 0x35;
+            d['\t'] = 0x0F;
+            return d;
+        }
+
+        // one key event (down or up) with a scan code; 0x100 = extended key. Returns an error text or null.
+        string KeyEvent(int scan, bool up)
+        {
+            if (rdp == null || !IsConnected) return "the session is not connected";
+            try
+            {
+                var mi = rdp.GetType().GetMethod("SendKeys");
+                if (mi == null) return "this version of the RDP control cannot send keys";
+                object[] args = { 1, up, scan };
+                mi.Invoke(rdp, args);
+                return null;
+            }
+            catch (Exception ex) { return ex.InnerException != null ? ex.InnerException.Message : ex.Message; }
+        }
+
+        // keys together, for example Win+R: press all, then release in the opposite order
+        public async Task<string> SendCombo(params int[] scans)
+        {
+            foreach (int k in scans) { string e = KeyEvent(k, false); if (e != null) return e; await Task.Delay(30); }
+            await Task.Delay(40);
+            foreach (int k in scans.Reverse()) { string e = KeyEvent(k, true); if (e != null) return e; await Task.Delay(30); }
+            return null;
+        }
+
+        // types a text as if you typed it (a US keyboard layout is assumed); new lines become Enter
+        public async Task<string> TypeText(string text, bool pressEnter)
+        {
+            if (!IsConnected) return "the session is not connected";
+            int skipped = 0;
+            foreach (char raw in text)
+            {
+                if (raw == '\r') continue;
+                if (raw == '\n') { string e0 = await SendCombo(0x1C); if (e0 != null) return e0; continue; }
+                char c = raw;
+                bool shift = false;
+                int scan;
+                int si = ShiftedSymbols.IndexOf(c);
+                if (char.IsUpper(c)) { shift = true; c = char.ToLowerInvariant(c); }
+                else if (si >= 0) { shift = true; c = BaseOfShifted[si]; }
+                if (!Scan.TryGetValue(c, out scan)) { skipped++; continue; }
+                string err = shift ? await SendCombo(0x2A, scan) : await SendCombo(scan);
+                if (err != null) return err;
+                await Task.Delay(12);
+            }
+            if (pressEnter) { string e1 = await SendCombo(0x1C); if (e1 != null) return e1; }
+            return skipped > 0 ? "typed, but " + skipped + " character(s) were skipped (only letters, digits and the usual signs can be typed)" : null;
+        }
+
         // rounded corners of the whole tile
         void RoundCorners()
         {
@@ -374,6 +446,7 @@ namespace RdpPanel
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Settings…", null, (s, e) => { if (EditRequested != null) EditRequested(this); });
             menu.Items.Add("Duplicate this session", null, (s, e) => { if (DuplicateRequested != null) DuplicateRequested(this); });
+            menu.Items.Add("Send command…", null, (s, e) => { if (SendCommandRequested != null) SendCommandRequested(this); });
 
             tips.SetToolTip(btnEditS, "Settings of this session");
             tips.SetToolTip(btnExpand, "Show only this screen large (and back)");
