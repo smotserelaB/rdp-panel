@@ -1,4 +1,4 @@
-; Inno Setup script. The workflow passes the version: ISCC /DAppVersion=1.0.0 installer\installer.iss
+; Inno Setup script. The workflow passes the version: ISCC /DAppVersion=1.1.0 installer\installer.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -18,6 +18,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\RdpPanel.exe
+SetupIconFile=..\assets\app.ico
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
@@ -37,3 +38,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\RdpPanel.exe"; Description: "Start RDP Panel"; Flags: nowait postinstall skipifsilent
+; in-app update: the panel starts the installer silently with /STARTAFTER=1 and expects to be started again
+Filename: "{app}\RdpPanel.exe"; Flags: nowait; Check: StartAfterUpdate
+
+[Code]
+function StartAfterUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:STARTAFTER|0}') = '1';
+end;
